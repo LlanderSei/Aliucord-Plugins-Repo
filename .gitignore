@@ -7,7 +7,11 @@
 **/.externalNativeBuild/
 
 # Editor
-/.vscode/
+/.vscode/*
+!/.vscode/launch.json
+!/.vscode/tasks.json
+!/.vscode/new-plugin.ps1
+!/.vscode/new-plugin.sh
 /.idea/
 /*.iml
 

@@ -1,0 +1,44 @@
+{
+    "version": "2.0.0",
+    "inputs": [
+        {
+            "id": "pluginName",
+            "type": "promptString",
+            "description": "New plugin name (e.g. MyPlugin)",
+            "default": ""
+        }
+    ],
+    "tasks": [
+        {
+            "label": "Create New Plugin Folder",
+            "detail": "Prompts for a plugin name and creates plugins/<PluginName> with a Kotlin skeleton",
+            "type": "process",
+            "command": "bash",
+            "args": [
+                "${workspaceFolder}/.vscode/new-plugin.sh",
+                "${input:pluginName}"
+            ],
+            "windows": {
+                "command": "powershell",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}/.vscode/new-plugin.ps1",
+                    "-PluginName",
+                    "${input:pluginName}"
+                ]
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}

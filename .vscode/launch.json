@@ -1,0 +1,20 @@
+{
+    "version": "0.2.0",
+    "inputs": [
+        {
+            "id": "pluginName",
+            "type": "promptString",
+            "description": "New plugin name (e.g. MyPlugin)",
+            "default": ""
+        }
+    ],
+    "configurations": [
+        {
+            "name": "New Plugin Folder",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "echo Plugin folder created under plugins/",
+            "preLaunchTask": "Create New Plugin Folder"
+        }
+    ]
+}
