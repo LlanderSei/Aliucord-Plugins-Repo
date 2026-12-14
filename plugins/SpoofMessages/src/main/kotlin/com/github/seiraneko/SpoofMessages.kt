@@ -77,7 +77,8 @@ class SpoofMessages : Plugin() {
           } else {
             0
           }
-          param.args[2] = spoof(content, invisibleSpaces)
+          val ignoredCharacters = prefs.getString(KEY_IGNORED_CHARS, "").toSet()
+          param.args[2] = spoof(content, invisibleSpaces, ignoredCharacters)
         }
       }
     }
@@ -155,6 +156,7 @@ class SpoofMessages : Plugin() {
     const val KEY_HOLD_BYPASS_ENABLED = "hold_to_bypass_enabled"
     const val KEY_HOLD_THRESHOLD_MS = "hold_bypass_threshold_ms"
     const val DEFAULT_HOLD_THRESHOLD_MS = 500
+    const val KEY_IGNORED_CHARS = "ignored_characters"
     const val ZWSP = '\u200B' // ZERO WIDTH SPACE
 
     // How long a completed hold stays valid while waiting to be consumed by
@@ -211,6 +213,29 @@ class SpoofMessages : Plugin() {
       'y' to '\u0443', // CYRILLIC SMALL LETTER U
     )
 
+    // Characters that can be spoofed (the homoglyph keys), grouped uppercase
+    // then lowercase on separate lines. Used as helper text in settings.
+    internal val availableCharacters: String
+      get() {
+        val keys = homoglyphs.keys
+        return keys.filter { it.isUpperCase() }.joinToString("") + "\n" +
+          keys.filter { it.isLowerCase() }.joinToString("")
+      }
+
+    // Canonical form of an ignored-characters value: duplicate characters
+    // collapse to their first occurrence, and characters that cannot be
+    // spoofed anyway are dropped.
+    internal fun sanitizeIgnoredCharacters(raw: String): String {
+      val result = StringBuilder()
+      val seen = mutableSetOf<Char>()
+      for (c in raw) {
+        if (c in homoglyphs && seen.add(c)) {
+          result.append(c)
+        }
+      }
+      return result.toString()
+    }
+
     // Spans that must not be spoofed, in priority order:
     // code blocks and inline code, URLs (scheme, www and bare domains),
     // Discord angle-bracket tokens (<@123>, <@!123>, <@&123>, <#123>,
@@ -223,17 +248,21 @@ class SpoofMessages : Plugin() {
         """@[A-Za-z0-9_]+|:(?=[A-Za-z0-9_+\-]*[A-Za-z])[A-Za-z0-9_+\-]+:""",
     )
 
-    private fun spoof(content: String, invisibleSpaceCount: Int): String {
+    private fun spoof(
+      content: String,
+      invisibleSpaceCount: Int,
+      ignoredCharacters: Set<Char>,
+    ): String {
       if (content.isEmpty()) return content
 
       val result = StringBuilder(content.length)
       var last = 0
       for (match in preservedSpans.findAll(content, 0)) {
-        appendSpoofed(result, content, last, match.range.first, invisibleSpaceCount)
+        appendSpoofed(result, content, last, match.range.first, invisibleSpaceCount, ignoredCharacters)
         result.append(content, match.range.first, match.range.last + 1)
         last = match.range.last + 1
       }
-      appendSpoofed(result, content, last, content.length, invisibleSpaceCount)
+      appendSpoofed(result, content, last, content.length, invisibleSpaceCount, ignoredCharacters)
       return result.toString()
     }
 
@@ -243,6 +272,7 @@ class SpoofMessages : Plugin() {
       from: Int,
       to: Int,
       invisibleSpaceCount: Int,
+      ignoredCharacters: Set<Char>,
     ) {
       var prevCodePoint = -1
       // Consecutive regional indicators ending at prevCodePoint (for flag pairs).
@@ -265,7 +295,8 @@ class SpoofMessages : Plugin() {
         }
         if (codePoint < 128) {
           val c = codePoint.toChar()
-          builder.append(homoglyphs[c] ?: c)
+          // Ignored characters are sent exactly as typed.
+          builder.append(if (c in ignoredCharacters) c else homoglyphs[c] ?: c)
         } else {
           builder.appendCodePoint(codePoint)
         }

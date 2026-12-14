@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.aliucord.Utils
 import com.aliucord.api.SettingsAPI
@@ -80,6 +81,20 @@ class SpoofMessagesSettings : SettingsPage() {
         defaultValue = SpoofMessages.DEFAULT_HOLD_THRESHOLD_MS,
       ) { switch.setSubtext(holdSubtitle(it)) }
     }
+
+    addDivider(context)
+
+    val ignoredCharacters = SpoofMessages.sanitizeIgnoredCharacters(
+      prefs.getString(SpoofMessages.KEY_IGNORED_CHARS, ""),
+    )
+    addCogRow(
+      context = context,
+      title = "Ignored characters",
+      subtitleText = ignoredSubtitle(ignoredCharacters),
+      cogDescription = "Set ignored characters",
+    ) { subtitleView ->
+      showIgnoredCharsDialog(prefs) { subtitleView.text = ignoredSubtitle(it) }
+    }
   }
 
   // One settings row: a Discord switch (title + subtitle) with an inline cog
@@ -103,8 +118,71 @@ class SpoofMessagesSettings : SettingsPage() {
     switch.setChecked(checked)
     switch.setOnCheckedListener { onToggle(it) }
 
-    val cog = ImageButton(context).apply {
-      contentDescription = cogDescription
+    val row = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    row.addView(
+      switch,
+      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+    )
+    val cogSize = DimenUtils.dpToPx(48)
+    row.addView(createCogButton(context, cogDescription) { onCog(switch) }, LinearLayout.LayoutParams(cogSize, cogSize))
+    addView(row)
+  }
+
+  // A settings row without a switch: title + subtitle text on the left and an
+  // inline cog icon button on the right. The cog callback receives the
+  // subtitle view so it can refresh the text after changing a value.
+  private fun addCogRow(
+    context: Context,
+    title: String,
+    subtitleText: String,
+    cogDescription: String,
+    onCog: (TextView) -> Unit,
+  ) {
+    val titleView = TextView(context).apply {
+      text = title
+      textSize = 16f
+      setTextColor(resolveThemeColor(context, android.R.attr.textColorPrimary))
+    }
+    val subtitleView = TextView(context).apply {
+      text = subtitleText
+      textSize = 14f
+      setTextColor(resolveThemeColor(context, android.R.attr.textColorSecondary))
+    }
+    val textColumn = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      val horizontalPadding = DimenUtils.dpToPx(16)
+      val verticalPadding = DimenUtils.dpToPx(8)
+      setPadding(horizontalPadding, verticalPadding, DimenUtils.dpToPx(8), verticalPadding)
+    }
+    textColumn.addView(titleView)
+    textColumn.addView(subtitleView)
+
+    val row = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    row.addView(
+      textColumn,
+      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+    )
+    val cogSize = DimenUtils.dpToPx(48)
+    row.addView(
+      createCogButton(context, cogDescription) { onCog(subtitleView) },
+      LinearLayout.LayoutParams(cogSize, cogSize),
+    )
+    addView(row)
+  }
+
+  private fun createCogButton(
+    context: Context,
+    description: String,
+    onClick: () -> Unit,
+  ): ImageButton {
+    return ImageButton(context).apply {
+      contentDescription = description
       // selectableItemBackgroundBorderless is a theme attribute, not a drawable
       // resource ID: resolve it through the theme first (passing the attr ID
       // directly to setBackgroundResource throws Resources$NotFoundException).
@@ -125,20 +203,17 @@ class SpoofMessagesSettings : SettingsPage() {
           setImageDrawable(Utils.tintToTheme(drawable))
         }
       }
-      setOnClickListener { onCog(switch) }
+      setOnClickListener { onClick() }
     }
+  }
 
-    val row = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
+  private fun resolveThemeColor(context: Context, attr: Int): Int {
+    val typedValue = TypedValue()
+    return if (context.theme.resolveAttribute(attr, typedValue, true) && typedValue.resourceId != 0) {
+      ContextCompat.getColor(context, typedValue.resourceId)
+    } else {
+      android.graphics.Color.TRANSPARENT
     }
-    row.addView(
-      switch,
-      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-    )
-    val cogSize = DimenUtils.dpToPx(48)
-    row.addView(cog, LinearLayout.LayoutParams(cogSize, cogSize))
-    addView(row)
   }
 
   private fun subtitle(count: Int): String {
@@ -148,6 +223,51 @@ class SpoofMessagesSettings : SettingsPage() {
 
   private fun holdSubtitle(thresholdMs: Int): String {
     return "Hold send for at least $thresholdMs ms to avoid spoofing"
+  }
+
+  private fun ignoredSubtitle(ignoredCharacters: String): String {
+    return if (ignoredCharacters.isEmpty()) {
+      "No characters are ignored"
+    } else {
+      "Ignoring: $ignoredCharacters"
+    }
+  }
+
+  // Text prompt for the ignored characters. Prefilled with the saved value
+  // (already sanitized). Leaving the field empty keeps the current value
+  // unchanged; duplicates are accepted and collapsed to single characters
+  // when saved, so reopening the prompt shows the deduped form.
+  private fun showIgnoredCharsDialog(prefs: SettingsAPI, onSaved: (String) -> Unit) {
+    val dialog = InputDialog()
+    dialog.setTitle("Ignored characters")
+    dialog.setDescription(
+      "Characters to leave unspoofed, exactly as typed. Available characters:\n" +
+        "${SpoofMessages.availableCharacters}\n" +
+        "Duplicates are removed automatically. Leave empty to keep the current list.",
+    )
+    dialog.setPlaceholderText("e.g. Uk")
+    dialog.setInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+    dialog.setOnDialogShownListener {
+      val editText = dialog.inputLayout.editText
+      val current = SpoofMessages.sanitizeIgnoredCharacters(
+        prefs.getString(SpoofMessages.KEY_IGNORED_CHARS, ""),
+      )
+      editText?.setText(current)
+      editText?.setSelection(current.length)
+    }
+    dialog.setOnOkListener {
+      val raw = dialog.input
+      if (raw.isBlank()) {
+        // Emptying the field keeps the current list as is.
+        dialog.dismiss()
+      } else {
+        val sanitized = SpoofMessages.sanitizeIgnoredCharacters(raw)
+        prefs.setString(SpoofMessages.KEY_IGNORED_CHARS, sanitized)
+        onSaved(sanitized)
+        dialog.dismiss()
+      }
+    }
+    dialog.show(parentFragmentManager, null)
   }
 
   // Integer prompt: prefilled with the current value. Empty input resets to

@@ -1,11 +1,19 @@
-version = "1.0.0"
-description = "SpoofMessages that spoofs your characters into similar characters (ex. AcE != АсЕ)."
+version = "1.0.1"
+description = "SpoofMessages that spoofs your characters into similar characters (ex. AcE != АсЕ). URLs, angle-bracket tokens, mentions, shortcode emojis and email addresses are not spoofed. This plugin is intended for fun and harmless purposes only. Please use responsibly."
 
 aliucord {
     changelog.set(
         """
+        # 1.0.1
+        * Adds a setting to ignore certain characters from being spoofed. (ex. "AcE" with "АcE" if "A" is ignored)
+
         # 1.0.0
-        * Initial plugin release!
+        SpoofMessages initial plugin release!
+        Spoofs your characters into similar characters (ex. AcE != АсЕ).
+        
+        * Settings included invisible spaces between characters, and to toggle hold send messages for unspoof threshold.
+        
+        # User disclaimer: This plugin is intended for fun and harmless purposes only. Please use responsibly.
         """.trimIndent(),
     )
     // Image or Gif that will be shown at the top of your changelog page
@@ -13,7 +21,7 @@ aliucord {
 
     // Excludes this plugin from publishing and global plugin repositories.
     // Set this to false if the plugin is unfinished
-    deploy.set(false)
+    deploy.set(true)
 
     // Builds and deploys this plugin but excludes this plugin from global plugin repositories.
     // Set this if the plugin has reached EOL but a last update should still occur.
