@@ -11,11 +11,11 @@
       <td width="600" align="center"><b>Description</b></td>
     </tr>
     <tr>
-      <td align="center"><h4>SpoofMessages</h4></td>
+      <td align="center"><a href="https://github.com/LlanderSei/Aliucord-Plugins-Repo/raw/refs/heads/builds/SpoofMessages.zip"><b>SpoofMessages</b></a></td>
       <td>SpoofMessages that spoofs your characters into similar characters (ex. AcE != АсЕ). URLs, angle-bracket tokens, mentions, shortcode emojis and email addresses are not spoofed. This plugin is intended for fun and harmless purposes only. Please use responsibly.</td>
     </tr>
     <tr>
-      <td align="center"><h4>UITweaks</h4></td>
+      <td align="center"><a href="https://github.com/LlanderSei/Aliucord-Plugins-Repo/raw/refs/heads/builds/UITweaks.zip"><b>UITweaks</b></a></td>
       <td>Certain UI Tweaks such as: Horizontal Guild Rails, Sticky DM button, Hide User DMs, Number Badge on DMs button, and other stuff can be added in the future, idk.</td>
     </tr>
   </table>
