@@ -19,5 +19,4 @@
 .DS_Store
 Thumbs.db
 
-logcat.txt
-fixes-log.txt
+logs

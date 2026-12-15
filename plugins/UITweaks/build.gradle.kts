@@ -1,10 +1,16 @@
-version = "1.0.0"
+version = "1.0.1"
 description = "Certain UI Tweaks such as: Horizontal Guild Rails, Sticky DM button, Hide User DMs, Number Badge on DMs button, and other stuff can be added in the future, idk."
 
 aliucord {
     // Changelog of your plugin
     changelog.set(
         """
+        # 1.0.1
+        * Added an animation for the Horizontal server bar.
+        * Fixed Sticky DMs button having a stale state.
+        * Fixed Horizontal server bar not restoring in rare cases such as theme changing or account switching.
+        * Fixed long pressing Sticky DMs button that leads to crash.
+
         # 1.0.0
         Initial release for UITweaks.
         Allows you to tweak certain UI, this release has the following tweaks:

@@ -1,13 +1,18 @@
 package com.github.seiraneko
 
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.RelativeLayout
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -69,6 +74,14 @@ object StickyDms {
   private val friendsAvatarResId by lazy { Utils.getResId("guilds_item_profile_avatar", "id") }
   private val friendsWrapResId by lazy { Utils.getResId("guilds_item_profile_avatar_wrap", "id") }
   private val friendsSelectedResId by lazy { Utils.getResId("guilds_item_profile_selected", "id") }
+  private val squircleDrawableResId by lazy { Utils.getResId("drawable_squircle_brand_500", "drawable") }
+  private val circleBlackDrawableResId by lazy { Utils.getResId("drawable_circle_black", "drawable") }
+  private val selectedVertDrawableResId by lazy { Utils.getResId("drawable_rect_guild_selected", "drawable") }
+  private val selectedHorizDrawableResId by lazy { Utils.getResId("drawable_rect_guild_selected_horiz", "drawable") }
+  private val colorBgSecondaryAttr by lazy { Utils.getResId("colorBackgroundSecondary", "attr") }
+  private val primary300Attr by lazy { Utils.getResId("primary_300", "attr") }
+  private val colorInteractiveActiveAttr by lazy { Utils.getResId("colorInteractiveActive", "attr") }
+  private val whiteColorResId by lazy { Utils.getResId("white", "color") }
   private val guildListSizeDimen by lazy { Utils.getResId("guild_list_size", "dimen") }
   private val guildItemSizeDimen by lazy { Utils.getResId("guild_item_size", "dimen") }
   private val unreadsBgResId by lazy { Utils.getResId("channels_list_unreads_background", "id") }
@@ -90,9 +103,21 @@ object StickyDms {
     var lastDividerWidth = 0
     var lastDividerHeight = 0
     var originalPillTopMargins: WeakHashMap<View, Int> = WeakHashMap()
+    var lastFriendsIsSelected: Boolean? = null
+    var cachedSelectedWrapBg: Drawable? = null
+    var cachedSelectedWrapTint: ColorStateList? = null
+    var cachedSelectedAvatarTint: ColorStateList? = null
+    var cachedUnselectedWrapBg: Drawable? = null
+    var cachedUnselectedWrapTint: ColorStateList? = null
+    var cachedUnselectedAvatarTint: ColorStateList? = null
+    var cachedSelectedDrawable: Drawable? = null
+    var cachedSelectedTint: ColorStateList? = null
+    var cachedSelectedBg: Drawable? = null
+    var cachedSelectedHorizontal: Boolean? = null
     var observedAdapter: RecyclerView.Adapter<*>? = null
     var dataObserver: RecyclerView.AdapterDataObserver? = null
     var scrollListener: RecyclerView.OnScrollListener? = null
+    var detachListener: View.OnAttachStateChangeListener? = null
     var lastScrollSyncMs = 0L
   }
 
@@ -234,7 +259,7 @@ object StickyDms {
 
       val parent = recycler.parent as? ViewGroup ?: return
       ensureReplicas(parent, state)
-      syncReplicaContent(recycler, state, boundHolder)
+      syncReplicaContent(recycler, state, boundHolder, horizontal)
       positionReplicas(
         recycler, parent, horizontal, dmExtent, dividerExtent, state, stickyCount,
       )
@@ -305,6 +330,22 @@ object StickyDms {
       recycler.addOnScrollListener(listener)
       state.scrollListener = listener
     }
+    if (state.detachListener == null) {
+      // Drop all state/observers when the hierarchy is detached for good
+      // (activity recreation), so dead hierarchies are not retained
+      // through observer/replica references (one leak per refresh).
+      val listener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {}
+        override fun onViewDetachedFromWindow(v: View) {
+          // NOTE: no hierarchy mutation here — this runs inside
+          // dispatchDetachedFromWindow traversal; removeView during it
+          // corrupts the parent's child list (crash on recreation).
+          cleanup(recycler, fromDetach = true)
+        }
+      }
+      recycler.addOnAttachStateChangeListener(listener)
+      state.detachListener = listener
+    }
   }
 
   private fun postSync(recycler: RecyclerView) {
@@ -359,34 +400,46 @@ object StickyDms {
 
   private fun ensureReplicas(parent: ViewGroup, state: StickyState) {
     if (state.replicaDm == null) {
-      val context = parent.context
-      val root = RelativeLayout(context).apply { tag = TAG_DM_REPLICA }
-      val wrap = FrameLayout(context).apply {
-        tag = TAG_DM_WRAP
-        id = View.generateViewId()
+      // Adopt replicas left in the hierarchy by a previous state (retained
+      // views across recreation drop state on detach but keep the views).
+      val existing = parent.findViewWithTag<ViewGroup>(TAG_DM_REPLICA)
+      if (existing != null) {
+        state.replicaDm = existing
+      } else {
+        val context = parent.context
+        val root = RelativeLayout(context).apply { tag = TAG_DM_REPLICA }
+        val wrap = FrameLayout(context).apply {
+          tag = TAG_DM_WRAP
+          id = View.generateViewId()
+        }
+        val avatar = ImageView(context).apply { tag = TAG_DM_AVATAR }
+        wrap.addView(
+          avatar,
+          FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+          ),
+        )
+        val selected = ImageView(context).apply { tag = TAG_DM_SELECTED }
+        root.addView(wrap)
+        root.addView(selected)
+        parent.addView(root)
+        state.replicaDm = root
       }
-      val avatar = ImageView(context).apply { tag = TAG_DM_AVATAR }
-      wrap.addView(
-        avatar,
-        FrameLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-          Gravity.CENTER,
-        ),
-      )
-      val selected = ImageView(context).apply { tag = TAG_DM_SELECTED }
-      root.addView(wrap)
-      root.addView(selected)
-      parent.addView(root)
-      state.replicaDm = root
     }
     if (state.replicaDivider == null) {
-      val context = parent.context
-      val root = FrameLayout(context).apply { tag = TAG_DIVIDER_REPLICA }
-      val line = View(context).apply { tag = TAG_DIVIDER_LINE }
-      root.addView(line)
-      parent.addView(root)
-      state.replicaDivider = root
+      val existingDivider = parent.findViewWithTag<ViewGroup>(TAG_DIVIDER_REPLICA)
+      if (existingDivider != null) {
+        state.replicaDivider = existingDivider
+      } else {
+        val context = parent.context
+        val root = FrameLayout(context).apply { tag = TAG_DIVIDER_REPLICA }
+        val line = View(context).apply { tag = TAG_DIVIDER_LINE }
+        root.addView(line)
+        parent.addView(root)
+        state.replicaDivider = root
+      }
     }
   }
 
@@ -394,12 +447,13 @@ object StickyDms {
     recycler: RecyclerView,
     state: StickyState,
     boundHolder: RecyclerView.ViewHolder?,
+    horizontal: Boolean,
   ) {
     val dmRoot = state.replicaDm ?: return
-    // Fall back to the last seen real Friends item: when scrolled far the
-    // position-0 holder is recycled and findViewHolder returns null, but
-    // the retained view still carries the last configured state.
-    val realItem = (boundHolder as? GuildListViewHolder.FriendsViewHolder)?.itemView
+    // A just-bound Friends holder carries fresh configured state; the
+    // retained last item is only a fallback for clicks/avatar drawable.
+    val freshItem = (boundHolder as? GuildListViewHolder.FriendsViewHolder)?.itemView
+    val realItem = freshItem
       ?: recycler.findViewHolderForAdapterPosition(0)?.itemView
       ?: state.lastRealFriendsItem
       ?: return
@@ -407,9 +461,26 @@ object StickyDms {
     // Opaque root background copied from the guilds ancestry so scrolled
     // content slides underneath the replica invisibly.
     dmRoot.background = findOpaqueBackground(dmRoot.parent as? View)
-    // Clicks delegate to the real (zero-size) DM button.
-    dmRoot.setOnClickListener { realItem.performClick() }
-    dmRoot.setOnLongClickListener { realItem.performLongClick() }
+    // Clicks delegate to the real (hidden) DM button. When its holder is
+    // recycled (scrolled away), the captured listener data can be stale
+    // (selection changed since bind, e.g. tapped a server at the far
+    // end): invoke the interaction listener with the CURRENT item then.
+    dmRoot.setOnClickListener {
+      val target = realItem
+      val boundItem = recycler.findViewHolderForAdapterPosition(0)?.itemView
+      if (boundItem !== target) {
+        val current = adapterItems(recycler).firstOrNull()
+        if (current != null && invokeFriendsClicked(recycler, target, current)) {
+          return@setOnClickListener
+        }
+      }
+      target.performClick()
+    }
+    dmRoot.setOnLongClickListener {
+      // performLongClick on a detached (recycled) item dereferences its
+      // null parent in showContextMenu(); consume silently instead.
+      if (realItem.parent == null) true else realItem.performLongClick()
+    }
 
     val replicaWrap = dmRoot.findViewWithTag<View>(TAG_DM_WRAP) ?: return
     val realWrap = if (friendsWrapResId != 0) {
@@ -418,8 +489,7 @@ object StickyDms {
       null
     }
     if (realWrap != null) {
-      replicaWrap.background = realWrap.background
-      replicaWrap.backgroundTintList = realWrap.backgroundTintList
+      // Layout params only; background/tint are derived from data below.
       (realWrap.layoutParams as? RelativeLayout.LayoutParams)?.let { src ->
         replicaWrap.layoutParams = RelativeLayout.LayoutParams(src)
       }
@@ -433,7 +503,6 @@ object StickyDms {
     }
     if (replicaAvatar != null && realAvatar != null) {
       replicaAvatar.setImageDrawable(realAvatar.drawable)
-      replicaAvatar.imageTintList = realAvatar.imageTintList
       (realAvatar.layoutParams as? FrameLayout.LayoutParams)?.let { src ->
         replicaAvatar.layoutParams = FrameLayout.LayoutParams(src)
       }
@@ -446,26 +515,25 @@ object StickyDms {
       null
     }
     if (replicaSelected != null && realSelected != null) {
-      replicaSelected.visibility = realSelected.visibility
-      // Stock style uses src + tint; the horiz style uses background.
-      // Copy all three so the indicator renders identically.
-      replicaSelected.background = realSelected.background
-      if (replicaSelected is ImageView && realSelected is ImageView) {
-        replicaSelected.setImageDrawable(realSelected.drawable)
-        replicaSelected.imageTintList = realSelected.imageTintList
-      }
       (realSelected.layoutParams as? RelativeLayout.LayoutParams)?.let { src ->
         replicaSelected.layoutParams = RelativeLayout.LayoutParams(src)
       }
-      if (state.lastFriendSelectedVisibility != realSelected.visibility) {
-        state.lastFriendSelectedVisibility = realSelected.visibility
-        Log.d(
-          TAG,
-          "sticky: selected indicator vis=${realSelected.visibility} " +
-            "drawable=${(realSelected as? ImageView)?.drawable} " +
-            "tint=${(realSelected as? ImageView)?.imageTintList}",
-        )
+    }
+
+    // Cache styling only from a just-bound item (guaranteed fresh), then
+    // derive replica styling from adapter data: the real views go stale
+    // while the Friends holder is recycled during scroll.
+    val dataSelected = friendsIsSelected(recycler)
+    if (freshItem != null && dataSelected != null) {
+      captureStyleCache(state, freshItem, dataSelected, horizontal)
+    }
+    val isSelected = dataSelected ?: state.lastFriendsIsSelected
+    if (isSelected != null) {
+      if (state.lastFriendsIsSelected != isSelected) {
+        state.lastFriendsIsSelected = isSelected
+        Log.d(TAG, "sticky: DM selected=$isSelected horizontal=$horizontal")
       }
+      applyReplicaStyle(dmRoot, state, isSelected, horizontal)
     }
 
     // Divider line appearance copies the real divider child.
@@ -479,6 +547,160 @@ object StickyDms {
       (realLine.layoutParams as? FrameLayout.LayoutParams)?.let { src ->
         dividerLine.layoutParams = FrameLayout.LayoutParams(src)
       }
+    }
+  }
+
+  private fun friendsIsSelected(recycler: RecyclerView): Boolean? {
+    val first = adapterItems(recycler).firstOrNull() ?: return null
+    return try {
+      first.javaClass.getMethod("isSelected").invoke(first) as? Boolean
+    } catch (e: Exception) {
+      null
+    }
+  }
+
+  // Drives replica styling from the FriendsItem.isSelected data value
+  // (mirroring FriendsViewHolder.configure) so it stays correct even
+  // while the real holder is recycled/unbound during scroll.
+  private fun applyReplicaStyle(
+    dmRoot: View,
+    state: StickyState,
+    isSelected: Boolean,
+    horizontal: Boolean,
+  ) {
+    val context = dmRoot.context
+    val wrap = dmRoot.findViewWithTag<View>(TAG_DM_WRAP) ?: return
+    val avatar = dmRoot.findViewWithTag<View>(TAG_DM_AVATAR) as? ImageView
+    if (isSelected) {
+      wrap.background = state.cachedSelectedWrapBg
+        ?: loadDrawable(context, squircleDrawableResId) ?: wrap.background
+      wrap.backgroundTintList = state.cachedSelectedWrapTint
+      avatar?.imageTintList = state.cachedSelectedAvatarTint
+        ?: ColorStateList.valueOf(whiteColor(context))
+    } else {
+      wrap.background = state.cachedUnselectedWrapBg
+        ?: loadDrawable(context, circleBlackDrawableResId) ?: wrap.background
+      wrap.backgroundTintList = state.cachedUnselectedWrapTint
+        ?: ColorStateList.valueOf(themedColor(context, colorBgSecondaryAttr))
+      avatar?.imageTintList = state.cachedUnselectedAvatarTint
+        ?: ColorStateList.valueOf(themedColor(context, primary300Attr))
+    }
+    val selected = dmRoot.findViewWithTag<View>(TAG_DM_SELECTED) ?: return
+    selected.visibility = if (isSelected) View.VISIBLE else View.GONE
+    if (isSelected && selected is ImageView) {
+      if (
+        state.cachedSelectedHorizontal == horizontal &&
+        (state.cachedSelectedDrawable != null || state.cachedSelectedBg != null)
+      ) {
+        selected.background = state.cachedSelectedBg
+        selected.setImageDrawable(state.cachedSelectedDrawable)
+        selected.imageTintList = state.cachedSelectedTint
+      } else {
+        val resId = if (horizontal) {
+          selectedHorizDrawableResId
+        } else {
+          selectedVertDrawableResId
+        }
+        if (resId != 0) {
+          selected.setImageDrawable(loadDrawable(context, resId))
+          selected.background = null
+          selected.imageTintList = state.cachedSelectedTint
+            ?: ColorStateList.valueOf(themedColor(context, colorInteractiveActiveAttr))
+        }
+      }
+    }
+  }
+
+  // Caches wrap/avatar/indicator appearance from a just-configured real
+  // item, keyed by the selection state it was configured with.
+  private fun captureStyleCache(
+    state: StickyState,
+    realItem: View,
+    isSelected: Boolean,
+    horizontal: Boolean,
+  ) {
+    val wrap = if (friendsWrapResId != 0) {
+      realItem.findViewById<View>(friendsWrapResId)
+    } else {
+      null
+    }
+    val avatar = if (friendsAvatarResId != 0) {
+      realItem.findViewById<View>(friendsAvatarResId) as? ImageView
+    } else {
+      null
+    }
+    val selected = if (friendsSelectedResId != 0) {
+      realItem.findViewById<View>(friendsSelectedResId)
+    } else {
+      null
+    }
+    if (isSelected) {
+      state.cachedSelectedWrapBg = wrap?.background
+      state.cachedSelectedWrapTint = wrap?.backgroundTintList
+      state.cachedSelectedAvatarTint = avatar?.imageTintList
+    } else {
+      state.cachedUnselectedWrapBg = wrap?.background
+      state.cachedUnselectedWrapTint = wrap?.backgroundTintList
+      state.cachedUnselectedAvatarTint = avatar?.imageTintList
+    }
+    state.cachedSelectedDrawable = (selected as? ImageView)?.drawable
+    state.cachedSelectedTint = (selected as? ImageView)?.imageTintList
+    state.cachedSelectedBg = selected?.background
+    state.cachedSelectedHorizontal = horizontal
+  }
+
+  private fun loadDrawable(context: Context, resId: Int): Drawable? {
+    if (resId == 0) return null
+    return try {
+      ContextCompat.getDrawable(context, resId)
+    } catch (e: Exception) {
+      null
+    }
+  }
+
+  private fun themedColor(context: Context, attrResId: Int): Int {
+    if (attrResId == 0) return Color.TRANSPARENT
+    val tv = TypedValue()
+    return if (context.theme.resolveAttribute(attrResId, tv, true)) {
+      tv.data
+    } else {
+      Color.TRANSPARENT
+    }
+  }
+
+  private fun whiteColor(context: Context): Int {
+    return if (whiteColorResId != 0) {
+      try {
+        ContextCompat.getColor(context, whiteColorResId)
+      } catch (e: Exception) {
+        Color.WHITE
+      }
+    } else {
+      Color.WHITE
+    }
+  }
+
+  private fun invokeFriendsClicked(recycler: RecyclerView, view: View, item: Any): Boolean {
+    val adapter = recycler.adapter ?: return false
+    val listener = try {
+      val field = WidgetGuildListAdapter::class.java.getDeclaredField("interactionListener")
+      field.isAccessible = true
+      field.get(adapter)
+    } catch (e: Exception) {
+      null
+    } ?: return false
+    val method = listener.javaClass.methods.firstOrNull {
+      it.name == "onItemClicked" && it.parameterCount == 2
+    } ?: listener.javaClass.declaredMethods.firstOrNull {
+      it.name == "onItemClicked" && it.parameterCount == 2
+    } ?: return false
+    return try {
+      method.isAccessible = true
+      method.invoke(listener, view, item)
+      true
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to invoke Friends click", e)
+      false
     }
   }
 
@@ -638,23 +860,31 @@ object StickyDms {
     state.originalPillTopMargins.clear()
   }
 
-  private fun clearSticky(recycler: RecyclerView, state: StickyState) {
+  private fun clearSticky(recycler: RecyclerView, state: StickyState, removeReplicas: Boolean = true) {
     pinnedExtentPx = 0
     restoreStockPillMargins(state)
     for (view in state.hiddenViews) {
       view.visibility = View.VISIBLE
     }
     state.hiddenViews.clear()
-    detachReplicas(state)
+    if (removeReplicas) {
+      detachReplicas(state)
+    } else {
+      // During detach dispatch: just drop references; the replicas die
+      // with the hierarchy and must not be removeView'd mid-traversal.
+      state.replicaDm = null
+      state.replicaDivider = null
+    }
   }
 
-  private fun cleanup(recycler: RecyclerView) {
+  private fun cleanup(recycler: RecyclerView, fromDetach: Boolean = false) {
     val state = states.remove(recycler) ?: return
+    state.detachListener?.let { recycler.removeOnAttachStateChangeListener(it) }
     state.scrollListener?.let { recycler.removeOnScrollListener(it) }
     state.observedAdapter?.let { adapter ->
       state.dataObserver?.let { adapter.unregisterAdapterDataObserver(it) }
     }
-    clearSticky(recycler, state)
+    clearSticky(recycler, state, removeReplicas = !fromDetach)
   }
 
   private fun detachReplicas(state: StickyState) {

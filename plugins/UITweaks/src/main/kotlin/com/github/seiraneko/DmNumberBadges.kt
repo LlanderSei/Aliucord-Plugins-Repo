@@ -51,6 +51,7 @@ object DmNumberBadges {
 
   private val observedAdapters = WeakHashMap<RecyclerView, RecyclerView.Adapter<*>>()
   private val observers = WeakHashMap<RecyclerView, RecyclerView.AdapterDataObserver>()
+  private val detachListeners = WeakHashMap<RecyclerView, View.OnAttachStateChangeListener>()
 
   private fun enabled(): Boolean {
     return enabledSnapshot
@@ -324,6 +325,23 @@ object DmNumberBadges {
     adapter.registerAdapterDataObserver(observer)
     observedAdapters[recycler] = adapter
     observers[recycler] = observer
+    if (detachListeners[recycler] == null) {
+      // Unregister on final detach (activity recreation) so dead
+      // hierarchies are not retained through the observer (one leak
+      // per refresh otherwise).
+      val listener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {}
+        override fun onViewDetachedFromWindow(v: View) {
+          observedAdapters.remove(recycler)?.let { old ->
+            observers.remove(recycler)?.let { old.unregisterAdapterDataObserver(it) }
+          }
+          detachListeners.remove(recycler)
+          recycler.removeOnAttachStateChangeListener(this)
+        }
+      }
+      recycler.addOnAttachStateChangeListener(listener)
+      detachListeners[recycler] = listener
+    }
   }
 
   private fun postSync(recycler: RecyclerView) {

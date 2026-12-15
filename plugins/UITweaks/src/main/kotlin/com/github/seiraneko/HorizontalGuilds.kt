@@ -11,6 +11,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -139,7 +141,11 @@ object HorizontalGuilds {
     var itemsLayoutListener: View.OnLayoutChangeListener? = null
     var navLayoutListener: View.OnLayoutChangeListener? = null
     var containerLayoutListener: View.OnLayoutChangeListener? = null
-    var layoutLogKey: String? = null
+    var layoutLogHash: Long = Long.MIN_VALUE
+    var itemsAdjustPosted = false
+    var stripAnimTarget: Boolean? = null
+    var detachListener: View.OnAttachStateChangeListener? = null
+    var detachCleanupRunnable: Runnable? = null
     var fragRootClipChildren: Boolean = true
     var recyclerClipChildren: Boolean = true
     var containerClipChildren: Boolean = true
@@ -202,10 +208,15 @@ object HorizontalGuilds {
     return enabledSnapshot
   }
 
-  private var lastVisibilityState: String? = null
-
   // Whether the strip is currently shown (applied state, after debounce).
   private var stripVisibleNow = false
+
+  // Latest gate inputs tracked separately: updateView only reports the tab,
+  // updateViews reports tab + showBottomNav. Deriving visibility from the
+  // combined latest values avoids order-dependent flicker when the two
+  // hooks emit back-to-back with partially stale inputs.
+  private var gateTabHome: Boolean? = null
+  private var gateShowBottomNav: Boolean? = null
 
   // Debounced visibility application: panel transitions flip the target
   // state repeatedly; coalescing avoids layout thrash (stutter) mid-swipe
@@ -369,12 +380,14 @@ object HorizontalGuilds {
     }
   }
 
+  private fun updateGate(tabHome: Boolean?, showBottomNav: Boolean?, reason: String) {
+    if (tabHome != null) gateTabHome = tabHome
+    if (showBottomNav != null) gateShowBottomNav = showBottomNav
+    val visible = gateTabHome == true && gateShowBottomNav != false
+    applyStripVisibility(visible, reason)
+  }
+
   private fun applyStripVisibility(visible: Boolean, reason: String) {
-    val key = "$visible|$reason"
-    if (key != lastVisibilityState) {
-      Log.d(TAG, "strip visibility -> $visible ($reason)")
-      lastVisibilityState = key
-    }
     val containers = states.keys.toList()
     if (containers.isEmpty()) {
       stripVisibleNow = visible
@@ -383,21 +396,77 @@ object HorizontalGuilds {
     // Coalesce rapid flips during panel animations/recreation: only the
     // settled state is applied, once, avoiding layout thrash and flashes.
     pendingVisibilityView?.removeCallbacks(pendingVisibilityRunnable)
-    val runnable = Runnable { applyStripVisibilityNow(visible) }
+    val runnable = Runnable { applyStripVisibilityNow(visible, reason) }
     pendingVisibilityRunnable = runnable
     pendingVisibilityView = containers.first()
-    containers.first().postDelayed(runnable, 80)
+    containers.first().postDelayed(runnable, 250)
+    // Start the visual slide immediately so the strip leads/matches the
+    // navbar instead of lagging behind the debounce; the debounced apply
+    // above only settles compensation + final visibility (animateStrip
+    // no-ops when already heading to the requested state).
+    for (container in containers) {
+      val state = states[container] ?: continue
+      if (visible) {
+        container.visibility = View.VISIBLE
+      }
+      animateStrip(container, show = visible, state)
+    }
   }
 
-  private fun applyStripVisibilityNow(visible: Boolean) {
+  private fun applyStripVisibilityNow(visible: Boolean, reason: String) {
     stripVisibleNow = visible
+    Log.d(TAG, "strip visibility -> $visible ($reason)")
     try {
       for (container in states.keys.toList()) {
-        container.visibility = if (visible) View.VISIBLE else View.GONE
-        states[container]?.let { applyPanelCompensation(it) }
+        val state = states[container]
+        if (visible) {
+          container.visibility = View.VISIBLE
+          animateStrip(container, show = true, state)
+        } else if (state != null) {
+          animateStrip(container, show = false, state)
+        } else {
+          container.visibility = View.GONE
+        }
+        state?.let { applyPanelCompensation(it) }
       }
     } catch (e: Exception) {
       Log.e(TAG, "Failed to apply strip visibility", e)
+    }
+  }
+
+  // Slides the strip from behind the bottom navigation bar: the container
+  // sits below the footer in z-order, so a down-translation by the strip
+  // height hides it behind the footer before it is set GONE. Hiding runs
+  // at 150ms (faster than the navbar's own slide) and starts immediately
+  // on gate request, so the strip clears before the navbar settles.
+  private fun animateStrip(container: View, show: Boolean, state: SavedState?) {
+    val stripPx = state?.stripPx ?: return
+    if (state.stripAnimTarget == show) {
+      if (show && container.visibility != View.VISIBLE) {
+        container.visibility = View.VISIBLE
+      }
+      return
+    }
+    state.stripAnimTarget = show
+    container.animate().cancel()
+    if (show) {
+      container.translationY = stripPx.toFloat()
+      container.animate()
+        .translationY(0f)
+        .setDuration(200)
+        .setInterpolator(DecelerateInterpolator())
+        .start()
+    } else {
+      container.animate()
+        .translationY(stripPx.toFloat())
+        .setDuration(150)
+        .setInterpolator(AccelerateInterpolator())
+        .withEndAction {
+          if (container.translationY >= stripPx - 1f) {
+            container.visibility = View.GONE
+          }
+        }
+        .start()
     }
   }
 
@@ -422,6 +491,15 @@ object HorizontalGuilds {
       val recycler = fragment.view?.findViewById<RecyclerView>(guildListResId) ?: return@after
       val canReparent = fragment.view?.let { findAncestorOfType<ConstraintLayout>(it) != null } == true
       setOrientation(recycler, enabled() && canReparent)
+      if (enabled()) {
+        // Post-layout safety net: applies once the hierarchy is assembled
+        // even if onViewBound raced activity recreation.
+        recycler.post {
+          if (!applyToRecycler(recycler)) {
+            scheduleApplyRetry(recycler)
+          }
+        }
+      }
       }
     }
 
@@ -433,7 +511,9 @@ object HorizontalGuilds {
         Log.d(TAG, "onViewBound: enabled=${enabled()}")
         try {
           if (enabled()) {
-            applyToRecycler(recycler)
+            if (!applyToRecycler(recycler)) {
+              scheduleApplyRetry(recycler)
+            }
           } else {
             revertRecycler(recycler)
           }
@@ -613,7 +693,7 @@ object HorizontalGuilds {
         kotlin.jvm.functions.Function0::class.java,
       ) { param ->
         val tab = param.args[0] as? NavigationTab ?: return@after
-        applyStripVisibility(tab == NavigationTab.HOME, "updateView tab=$tab")
+        updateGate(tab == NavigationTab.HOME, null, "updateView tab=$tab")
       }
     }
 
@@ -624,9 +704,9 @@ object HorizontalGuilds {
     safePatch("updateViews") {
       patcher.after<WidgetTabsHost>("updateViews", TabsHostViewModel.ViewState::class.java) { param ->
         val viewState = param.args[0] as? TabsHostViewModel.ViewState ?: return@after
-        val visible = viewState.selectedTab == NavigationTab.HOME && viewState.showBottomNav
-        applyStripVisibility(
-          visible,
+        updateGate(
+          viewState.selectedTab == NavigationTab.HOME,
+          viewState.showBottomNav,
           "updateViews tab=${viewState.selectedTab} showBottomNav=${viewState.showBottomNav}",
         )
       }
@@ -673,7 +753,9 @@ object HorizontalGuilds {
   fun setEnabled(root: View, enabledNow: Boolean) {
     val recycler = root.findViewById<RecyclerView>(guildListResId) ?: return
     if (enabledNow) {
-      applyToRecycler(recycler)
+      if (!applyToRecycler(recycler)) {
+        scheduleApplyRetry(recycler)
+      }
     } else {
       revertRecycler(recycler)
     }
@@ -790,29 +872,33 @@ object HorizontalGuilds {
     }
   }
 
-  private fun applyToRecycler(recycler: RecyclerView) {
+  private fun applyToRecycler(recycler: RecyclerView): Boolean {
     val fragRoot = recycler.parent as? ViewGroup ?: run {
       Log.e(TAG, "applyToRecycler: fragRoot is null")
-      return
+      return false
     }
     val container = fragRoot.parent as? ViewGroup ?: run {
       Log.e(TAG, "applyToRecycler: container is null")
-      return
+      return false
     }
     val layoutManager = recycler.layoutManager as? LinearLayoutManager ?: run {
       Log.e(TAG, "applyToRecycler: layoutManager is null or not LinearLayoutManager")
-      return
+      return false
     }
 
     if (states.containsKey(container)) {
       setOrientation(recycler, true)
+      // Retained across recreation (theme/account switch): Discord may
+      // have reset visibility; re-assert from the applied gate state.
+      container.visibility = if (stripVisibleNow) View.VISIBLE else View.GONE
+      states[container]?.let { applyPanelCompensation(it) }
       recycler.requestLayout()
-      return
+      return true
     }
 
     val oldParent = container.parent as? ViewGroup ?: run {
       Log.e(TAG, "applyToRecycler: oldParent is null")
-      return
+      return false
     }
 
     Log.d(
@@ -853,7 +939,7 @@ object HorizontalGuilds {
           Log.e(TAG, "applyToRecycler: fallback tabsHost id=${fallback.id} found but no footer inside")
         }
       }
-      if (tabsHost == null) return
+      if (tabsHost == null) return false
     }
 
     val footerView = findFooterView(tabsHost)
@@ -913,6 +999,26 @@ object HorizontalGuilds {
       footerView = footerView,
     )
     states[container] = state
+    // Drop the saved state when the hierarchy is detached for good
+    // (activity recreation): SavedState references the container
+    // hierarchy, so without this each theme/account refresh would leak
+    // one full dead hierarchy through the states map. Removal is delayed
+    // 1s and cancelled on reattach: retained-view recreations detach and
+    // reattach the same hierarchy, and dropping state in between would
+    // force a bogus re-apply onto the already-transformed hierarchy.
+    val detachCleanup = Runnable { states.remove(container) }
+    state.detachCleanupRunnable = detachCleanup
+    val detachListener = object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) {
+        container.removeCallbacks(detachCleanup)
+      }
+
+      override fun onViewDetachedFromWindow(v: View) {
+        container.postDelayed(detachCleanup, 1000)
+      }
+    }
+    state.detachListener = detachListener
+    container.addOnAttachStateChangeListener(detachListener)
 
     setOrientation(recycler, true)
 
@@ -996,7 +1102,14 @@ object HorizontalGuilds {
         bottomMargin = designBottomNavMarginPx(recycler)
       }
     }
-    tabsHost.addView(container, containerParams)
+    // Insert just below the footer in z-order so show/hide slide
+    // animations travel behind the bottom navigation bar.
+    val footerIndex = footerView?.let { tabsHost.indexOfChild(it) } ?: -1
+    if (footerIndex >= 0) {
+      tabsHost.addView(container, footerIndex, containerParams)
+    } else {
+      tabsHost.addView(container, containerParams)
+    }
     // Start from the last applied visibility instead of always showing:
     // during recreation (e.g. theme change) the strip must not flash
     // visible on tabs where it does not belong.
@@ -1118,16 +1231,26 @@ object HorizontalGuilds {
       enforceStripHeights()
       try {
         val firstItem = if (recycler.childCount > 0) recycler.getChildAt(0) else null
-        val key = "${container.top}|${container.bottom}|${container.measuredHeight}|" +
-          "${footerView?.top}|${footerView?.bottom}|${footerView?.measuredHeight}|" +
-          "${footerView?.translationY}|${recycler.measuredHeight}|" +
-          "${firstItem?.top}|${firstItem?.bottom}|${firstItem?.height}|" +
-          "${fragRoot.measuredHeight}|${fragRoot.layoutParams?.height}|" +
-          "${recycler.layoutParams?.height}|${recycler.top}|${recycler.bottom}|" +
-          "${fragRoot.paddingTop}|${recycler.paddingTop}|${recycler.paddingBottom}|" +
-          "${recycler.paddingLeft}|${recycler.paddingRight}"
-        if (key != state.layoutLogKey) {
-          state.layoutLogKey = key
+        // Cheap numeric hash instead of building a log string on every
+        // layout pass (refresh storms layout repeatedly on the main thread).
+        var hash = 1469598103934665603L
+        fun mix(v: Int) {
+          hash = (hash xor (v.toLong() and 0xffffffffL)) * 1099511628211L
+        }
+        fun mixFloat(v: Float) {
+          mix(java.lang.Float.floatToRawIntBits(v))
+        }
+        mix(container.top); mix(container.bottom); mix(container.measuredHeight)
+        mix(footerView?.top ?: 0); mix(footerView?.bottom ?: 0)
+        mix(footerView?.measuredHeight ?: 0)
+        mixFloat(footerView?.translationY ?: 0f); mix(recycler.measuredHeight)
+        mix(firstItem?.top ?: 0); mix(firstItem?.bottom ?: 0); mix(firstItem?.height ?: 0)
+        mix(fragRoot.measuredHeight); mix(fragRoot.layoutParams?.height ?: 0)
+        mix(recycler.layoutParams?.height ?: 0); mix(recycler.top); mix(recycler.bottom)
+        mix(fragRoot.paddingTop); mix(recycler.paddingTop); mix(recycler.paddingBottom)
+        mix(recycler.paddingLeft); mix(recycler.paddingRight)
+        if (hash != state.layoutLogHash) {
+          state.layoutLogHash = hash
           Log.d(
             TAG,
             "layout: containerTop=${container.top} containerBottom=${container.bottom} " +
@@ -1154,7 +1277,15 @@ object HorizontalGuilds {
     val itemsListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
       enforceStripHeights()
       applyPanelCompensation(state)
-      adjustAllVisibleItems(recycler)
+      // Coalesce: layout passes during refresh/animation fire constantly;
+      // adjust items at most once per frame.
+      if (!state.itemsAdjustPosted) {
+        state.itemsAdjustPosted = true
+        recycler.post {
+          state.itemsAdjustPosted = false
+          adjustAllVisibleItems(recycler)
+        }
+      }
     }
     state.itemsLayoutListener = itemsListener
     recycler.addOnLayoutChangeListener(itemsListener)
@@ -1182,6 +1313,26 @@ object HorizontalGuilds {
 
     applyPanelCompensation(state)
     recycler.requestLayout()
+    return true
+  }
+
+  // applyToRecycler can race hierarchy assembly during activity recreation
+  // (account switch, theme change): parents/tabs host may not exist yet
+  // when onViewBound fires, and the strip would never apply for that
+  // activity instance. Retry on following frames until it applies.
+  private fun scheduleApplyRetry(recycler: RecyclerView, attemptsLeft: Int = 20) {
+    recycler.post {
+      if (attemptsLeft <= 0 || !enabled() || isApplied(recycler)) return@post
+      if (!applyToRecycler(recycler)) {
+        scheduleApplyRetry(recycler, attemptsLeft - 1)
+      }
+    }
+  }
+
+  private fun isApplied(recycler: RecyclerView): Boolean {
+    val fragRoot = recycler.parent as? ViewGroup ?: return false
+    val container = fragRoot.parent as? ViewGroup ?: return false
+    return states.containsKey(container)
   }
 
   private fun revertRecycler(recycler: RecyclerView) {
@@ -1203,10 +1354,16 @@ object HorizontalGuilds {
     state.containerLayoutListener?.let { listener ->
       container.removeOnLayoutChangeListener(listener)
     }
+    state.detachListener?.let { listener ->
+      container.removeOnAttachStateChangeListener(listener)
+    }
+    state.detachCleanupRunnable?.let { container.removeCallbacks(it) }
     restoreUnreadsPills()
     state.stripSwipeListener?.let { listener ->
       recycler.removeOnItemTouchListener(listener)
     }
+    container.animate().cancel()
+    container.translationY = 0f
     container.visibility = state.containerVisibility
 
     fragRoot.layoutParams?.let { params ->
