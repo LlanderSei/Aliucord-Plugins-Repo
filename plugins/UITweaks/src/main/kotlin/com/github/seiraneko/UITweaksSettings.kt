@@ -1,8 +1,12 @@
 package com.github.seiraneko
 
+import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.View
+import android.widget.TextView
 import com.aliucord.Utils
 import com.aliucord.fragments.SettingsPage
+import com.aliucord.utils.DimenUtils
 import com.discord.views.CheckedSetting
 
 // Settings page for UITweaks, opened from the cog button next to the
@@ -36,6 +40,29 @@ class UITweaksSettings : SettingsPage() {
       addView(switch)
     }
 
+    // Section header in Discord's settings style (semibold, all caps,
+    // header-secondary color) grouping related options.
+    fun addHeader(title: String) {
+      val header = TextView(context).apply {
+        text = title.uppercase()
+        textSize = 13f
+        setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        val attrId = Utils.getResId("colorHeaderSecondary", "attr")
+        if (attrId != 0) {
+          val tv = TypedValue()
+          if (context.theme.resolveAttribute(attrId, tv, true)) {
+            setTextColor(tv.data)
+          }
+        }
+        setPadding(
+          DimenUtils.dpToPx(16), DimenUtils.dpToPx(20),
+          DimenUtils.dpToPx(16), DimenUtils.dpToPx(8),
+        )
+      }
+      addView(header)
+    }
+
+    addHeader("Guild Layout Options")
     addSwitch(
       "Horizontal server bar",
       "Move servers above the bottom navigation bar",
@@ -55,6 +82,12 @@ class UITweaksSettings : SettingsPage() {
       "DM number badges",
       "Show the total unread mention count on the DM button",
       DmNumberBadges.KEY_DM_NUMBER_BADGES,
+    )
+    addHeader("Message Options")
+    addSwitch(
+      "Grid message actions",
+      "Show message actions as a grid: five per row, icon above label",
+      MessageActionGrid.KEY_MESSAGE_ACTION_GRID,
     )
   }
 }

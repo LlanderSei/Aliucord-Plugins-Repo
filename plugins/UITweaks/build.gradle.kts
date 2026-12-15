@@ -1,10 +1,14 @@
-version = "1.0.1"
+version = "1.0.2"
 description = "Certain UI Tweaks such as: Horizontal Guild Rails, Sticky DM button, Hide User DMs, Number Badge on DMs button, and other stuff can be added in the future, idk."
 
 aliucord {
     // Changelog of your plugin
     changelog.set(
         """
+        # 1.0.2
+        * Update the plugin's setting to show grouped options for better organization.
+        * Added an option for message action to be displayed in a grid instead of a list.
+
         # 1.0.1
         * Added an animation for the Horizontal server bar.
         * Fixed Sticky DMs button having a stale state.

@@ -22,6 +22,7 @@ class UITweaks : Plugin() {
     StickyDms.register(patcher, settings)
     HideDmUsers.register(patcher, settings)
     DmNumberBadges.register(patcher, settings)
+    MessageActionGrid.register(patcher, settings)
   }
 
   override fun stop(context: Context) {
@@ -30,6 +31,7 @@ class UITweaks : Plugin() {
     StickyDms.revertAll()
     HideDmUsers.revertAll()
     DmNumberBadges.revertAll()
+    MessageActionGrid.revertAll()
     patcher.unpatchAll()
   }
 
