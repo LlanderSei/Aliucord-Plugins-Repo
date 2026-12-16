@@ -21,6 +21,9 @@
   </table>
 </div>
 
+## Something breaks?
+Pull an issue or you can mention me at Aliucord's channels [#plugin-support](https://discord.com/channels/811255666990907402/847566769258233926) or [#plugin-development](https://discord.com/channels/811255666990907402/811261478875299840) then tell what plugin breaks.
+
 ## License
 
 The plugins in this repository are licensed under the
