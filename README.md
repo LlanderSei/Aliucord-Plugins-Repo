@@ -16,7 +16,7 @@
     </tr>
     <tr>
       <td align="center"><a href="https://github.com/LlanderSei/Aliucord-Plugins-Repo/raw/refs/heads/builds/UITweaks.zip"><b>UITweaks</b></a></td>
-      <td>Certain UI Tweaks such as: Horizontal Guild Rails, Sticky DM button, Hide User DMs, Number Badge on DMs button, and other stuff can be added in the future, idk.</td>
+      <td>Certain UI Tweaks such as: Horizontal Guild Rails, Sticky DM button, Hide User DMs, Number Badge on DMs button, Grid Message Actions, Message Bubbles (inspired from Messenger and cilly's Bubbles plugin), and other stuff can be added in the future, idk.</td>
     </tr>
   </table>
 </div>
