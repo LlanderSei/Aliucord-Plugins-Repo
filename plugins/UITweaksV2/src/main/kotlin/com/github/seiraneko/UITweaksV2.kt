@@ -11,7 +11,7 @@ import com.aliucord.entities.Plugin
   requiresRestart = true, // Whether your plugin requires a restart after being installed/updated
 )
 @Suppress("unused")
-class UITweaks : Plugin() {
+class UITweaksV2 : Plugin() {
   init {
     settingsTab = Plugin.SettingsTab(UITweaksSettings::class.java)
     instance = this
@@ -23,6 +23,7 @@ class UITweaks : Plugin() {
     HideDmUsers.register(patcher, settings)
     DmNumberBadges.register(patcher, settings)
     MessageActionGrid.register(patcher, settings)
+    MessageBubbles.register(patcher, settings)
   }
 
   override fun stop(context: Context) {
@@ -32,10 +33,11 @@ class UITweaks : Plugin() {
     HideDmUsers.revertAll()
     DmNumberBadges.revertAll()
     MessageActionGrid.revertAll()
+    MessageBubbles.revertAll()
     patcher.unpatchAll()
   }
 
   companion object {
-    internal lateinit var instance: UITweaks
+    internal lateinit var instance: UITweaksV2
   }
 }

@@ -35,7 +35,8 @@ class SpoofMessagesSettings : SettingsPage() {
       SpoofMessages.KEY_INVISIBLE_SPACE_COUNT,
       SpoofMessages.DEFAULT_INVISIBLE_SPACE_COUNT,
     ).coerceAtLeast(1)
-    addSwitchRow(
+    addHeader(context, "Spoofing Options")
+    val invisibleSwitch = addSwitchRow(
       context = context,
       title = "Invisible spaces",
       subtitleText = subtitle(spaceCount),
@@ -87,14 +88,77 @@ class SpoofMessagesSettings : SettingsPage() {
     val ignoredCharacters = SpoofMessages.sanitizeIgnoredCharacters(
       prefs.getString(SpoofMessages.KEY_IGNORED_CHARS, ""),
     )
+    // Match the ignored-characters row font to the switch rows above it.
+    val switchTexts = switchTextViews(invisibleSwitch)
     addCogRow(
       context = context,
       title = "Ignored characters",
       subtitleText = ignoredSubtitle(ignoredCharacters),
       cogDescription = "Set ignored characters",
+      titleSource = switchTexts.getOrNull(0),
+      subtitleSource = switchTexts.getOrNull(1),
     ) { subtitleView ->
       showIgnoredCharsDialog(prefs) { subtitleView.text = ignoredSubtitle(it) }
     }
+
+    addHeader(context, "Wordlist Options")
+
+    addSwitchRow(
+      context = context,
+      title = "Wordlist spoofing",
+      subtitleText = "Only spoof words in the wordlist",
+      checked = prefs.getBool(SpoofMessages.KEY_WORDLIST_ENABLED, false),
+      onToggle = { checked ->
+        prefs.setBool(SpoofMessages.KEY_WORDLIST_ENABLED, checked)
+      },
+    )
+
+    addDivider(context)
+
+    addCogRow(
+      context = context,
+      title = "Wordlist",
+      subtitleText = wordlistSubtitle(prefs.getString(SpoofMessages.KEY_WORDLIST, "")),
+      cogDescription = "Edit wordlist",
+      titleSource = switchTexts.getOrNull(0),
+      subtitleSource = switchTexts.getOrNull(1),
+    ) { subtitleView ->
+      showWordlistDialog(prefs) { subtitleView.text = wordlistSubtitle(it) }
+    }
+
+    addDivider(context)
+
+    addSwitchRow(
+      context = context,
+      title = "Blacklist wordlist",
+      subtitleText = "Spoof every word except the wordlist words",
+      checked = prefs.getBool(SpoofMessages.KEY_WORDLIST_BLACKLIST, false),
+      onToggle = { checked ->
+        prefs.setBool(SpoofMessages.KEY_WORDLIST_BLACKLIST, checked)
+      },
+    )
+
+    addDivider(context)
+
+    addSwitchRow(
+      context = context,
+      title = "Case-insensitive matching",
+      subtitleText = "Match wordlist words regardless of case",
+      checked = prefs.getBool(SpoofMessages.KEY_WORDLIST_IGNORE_CASE, false),
+      onToggle = { checked ->
+        prefs.setBool(SpoofMessages.KEY_WORDLIST_IGNORE_CASE, checked)
+      },
+    )
+
+    addSwitchRow(
+      context = context,
+      title = "Invisible spaces only in wordlist",
+      subtitleText = "Insert invisible spaces only inside wordlist words",
+      checked = prefs.getBool(SpoofMessages.KEY_WORDLIST_SPACES_ONLY, false),
+      onToggle = { checked ->
+        prefs.setBool(SpoofMessages.KEY_WORDLIST_SPACES_ONLY, checked)
+      },
+    )
   }
 
   // One settings row: a Discord switch (title + subtitle) with an inline cog
@@ -104,11 +168,11 @@ class SpoofMessagesSettings : SettingsPage() {
     context: Context,
     title: String,
     subtitleText: String,
-    cogDescription: String,
+    cogDescription: String? = null,
     checked: Boolean,
     onToggle: (Boolean) -> Unit,
-    onCog: (CheckedSetting) -> Unit,
-  ) {
+    onCog: ((CheckedSetting) -> Unit)? = null,
+  ): CheckedSetting {
     val switch = Utils.createCheckedSetting(
       context,
       CheckedSetting.ViewType.SWITCH,
@@ -118,6 +182,10 @@ class SpoofMessagesSettings : SettingsPage() {
     switch.setChecked(checked)
     switch.setOnCheckedListener { onToggle(it) }
 
+    if (onCog == null || cogDescription == null) {
+      addView(switch)
+      return switch
+    }
     val row = LinearLayout(context).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
@@ -129,6 +197,7 @@ class SpoofMessagesSettings : SettingsPage() {
     val cogSize = DimenUtils.dpToPx(48)
     row.addView(createCogButton(context, cogDescription) { onCog(switch) }, LinearLayout.LayoutParams(cogSize, cogSize))
     addView(row)
+    return switch
   }
 
   // A settings row without a switch: title + subtitle text on the left and an
@@ -139,17 +208,31 @@ class SpoofMessagesSettings : SettingsPage() {
     title: String,
     subtitleText: String,
     cogDescription: String,
+    titleSource: TextView? = null,
+    subtitleSource: TextView? = null,
     onCog: (TextView) -> Unit,
   ) {
     val titleView = TextView(context).apply {
       text = title
-      textSize = 16f
-      setTextColor(resolveThemeColor(context, android.R.attr.textColorPrimary))
+      if (titleSource != null) {
+        typeface = titleSource.typeface
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, titleSource.textSize)
+        setTextColor(titleSource.currentTextColor)
+      } else {
+        textSize = 16f
+        setTextColor(resolveThemeColor(context, android.R.attr.textColorPrimary))
+      }
     }
     val subtitleView = TextView(context).apply {
       text = subtitleText
-      textSize = 14f
-      setTextColor(resolveThemeColor(context, android.R.attr.textColorSecondary))
+      if (subtitleSource != null) {
+        typeface = subtitleSource.typeface
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, subtitleSource.textSize)
+        setTextColor(subtitleSource.currentTextColor)
+      } else {
+        textSize = 14f
+        setTextColor(resolveThemeColor(context, android.R.attr.textColorSecondary))
+      }
     }
     val textColumn = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
@@ -174,6 +257,20 @@ class SpoofMessagesSettings : SettingsPage() {
       LinearLayout.LayoutParams(cogSize, cogSize),
     )
     addView(row)
+  }
+
+  // Title/subtitle TextViews of a Discord CheckedSetting switch (in
+  // traversal order), used to match custom row fonts to the switch rows.
+  private fun switchTextViews(root: View): List<TextView> {
+    val out = mutableListOf<TextView>()
+    fun walk(v: View) {
+      if (v is TextView) out.add(v)
+      if (v is ViewGroup) {
+        for (i in 0 until v.childCount) walk(v.getChildAt(i))
+      }
+    }
+    walk(root)
+    return out.filter { it.text.isNotEmpty() }
   }
 
   private fun createCogButton(
@@ -231,6 +328,46 @@ class SpoofMessagesSettings : SettingsPage() {
     } else {
       "Ignoring: $ignoredCharacters"
     }
+  }
+
+  private fun wordlistSubtitle(raw: String): String {
+    val sanitized = SpoofMessages.sanitizeWordlist(raw)
+    if (sanitized.isEmpty()) {
+      return "No words in the wordlist"
+    }
+    val words = sanitized.split(" ")
+    val noun = if (words.size == 1) "word" else "words"
+    val preview = words.take(5).joinToString(" ")
+    return "${words.size} $noun: $preview" + if (words.size > 5) " …" else ""
+  }
+
+  // Wordlist prompt: space-separated words, prefilled with the saved
+  // value. Saving an empty field clears the wordlist.
+  private fun showWordlistDialog(prefs: SettingsAPI, onSaved: (String) -> Unit) {
+    val dialog = InputDialog()
+    dialog.setTitle("Wordlist")
+    dialog.setDescription(
+      "Words separated by spaces. With wordlist spoofing on, only these words are spoofed " +
+        "(with blacklist on, every word except these is spoofed). Leave empty to clear the wordlist.",
+    )
+    dialog.setPlaceholderText("e.g. hello World")
+    dialog.setInputType(
+      InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+    )
+    dialog.setOnDialogShownListener {
+      val editText = dialog.inputLayout.editText
+      val current = prefs.getString(SpoofMessages.KEY_WORDLIST, "")
+      editText?.setText(current)
+      editText?.setSelection(current.length)
+    }
+    dialog.setOnOkListener {
+      val sanitized = SpoofMessages.sanitizeWordlist(dialog.input)
+      prefs.setString(SpoofMessages.KEY_WORDLIST, sanitized)
+      onSaved(sanitized)
+      dialog.dismiss()
+    }
+    dialog.show(parentFragmentManager, null)
   }
 
   // Text prompt for the ignored characters. Prefilled with the saved value

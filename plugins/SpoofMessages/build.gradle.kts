@@ -1,11 +1,14 @@
-version = "1.0.1"
+version = "1.0.2"
 description = "SpoofMessages that spoofs your characters into similar characters (ex. AcE != АсЕ). URLs, angle-bracket tokens, mentions, shortcode emojis and email addresses are not spoofed. This plugin is intended for fun and harmless purposes only. Please use responsibly."
 
 aliucord {
     changelog.set(
         """
+        # 1.0.2
+        * Added a wordlist setting to ignore certain words from being spoofed, including options if the wordlist is blacklisted or whitelisted.
+
         # 1.0.1
-        * Adds a setting to ignore certain characters from being spoofed. (ex. "AcE" with "АcE" if "A" is ignored)
+        * Added a setting to ignore certain characters from being spoofed. (ex. "AcE" with "АcE" if "A" is ignored)
 
         # 1.0.0
         SpoofMessages initial plugin release!

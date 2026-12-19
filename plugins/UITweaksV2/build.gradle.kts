@@ -1,10 +1,13 @@
-version = "1.0.2"
+version = "1.0.3"
 description = "Certain UI Tweaks such as: Horizontal Guild Rails, Sticky DM button, Hide User DMs, Number Badge on DMs button, and other stuff can be added in the future, idk."
 
 aliucord {
-    // Changelog of your plugin
     changelog.set(
         """
+        # 1.0.3
+        * Added Message bubbles option under Message Options
+        * Message bubbles customization: Corner radius, color (ARGB), slit distance and slit toggle for bubbles
+
         # 1.0.2
         * Update the plugin's setting to show grouped options for better organization.
         * Added an option for message action to be displayed in a grid instead of a list.
@@ -22,8 +25,6 @@ aliucord {
         - Sticky DM button
         - Hide User DMs
         - Number Badge on DMs button
-
-        Toggling any of these requires you to restart Discord for the changes to take effect.
         """.trimIndent(),
     )
     // Image or Gif that will be shown at the top of your changelog page

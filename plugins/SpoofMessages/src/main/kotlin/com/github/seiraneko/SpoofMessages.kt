@@ -78,7 +78,23 @@ class SpoofMessages : Plugin() {
             0
           }
           val ignoredCharacters = prefs.getString(KEY_IGNORED_CHARS, "").toSet()
-          param.args[2] = spoof(content, invisibleSpaces, ignoredCharacters)
+          val wordlistIgnoreCase = prefs.getBool(KEY_WORDLIST_IGNORE_CASE, false)
+          val wordlist = if (prefs.getBool(KEY_WORDLIST_ENABLED, false)) {
+            parseWordlist(prefs.getString(KEY_WORDLIST, ""), wordlistIgnoreCase)
+          } else {
+            null
+          }
+          val blacklist = prefs.getBool(KEY_WORDLIST_BLACKLIST, false)
+          val spacesOnly = prefs.getBool(KEY_WORDLIST_SPACES_ONLY, false)
+          param.args[2] = spoof(
+            content,
+            invisibleSpaces,
+            ignoredCharacters,
+            wordlist,
+            blacklist,
+            wordlistIgnoreCase,
+            spacesOnly,
+          )
         }
       }
     }
@@ -157,6 +173,11 @@ class SpoofMessages : Plugin() {
     const val KEY_HOLD_THRESHOLD_MS = "hold_bypass_threshold_ms"
     const val DEFAULT_HOLD_THRESHOLD_MS = 500
     const val KEY_IGNORED_CHARS = "ignored_characters"
+    const val KEY_WORDLIST_ENABLED = "wordlist_spoofing_enabled"
+    const val KEY_WORDLIST = "wordlist"
+    const val KEY_WORDLIST_BLACKLIST = "wordlist_blacklist"
+    const val KEY_WORDLIST_IGNORE_CASE = "wordlist_ignore_case"
+    const val KEY_WORDLIST_SPACES_ONLY = "wordlist_spaces_only"
     const val ZWSP = '\u200B' // ZERO WIDTH SPACE
 
     // How long a completed hold stays valid while waiting to be consumed by
@@ -236,6 +257,47 @@ class SpoofMessages : Plugin() {
       return result.toString()
     }
 
+    // Canonical form of a wordlist value: whitespace-separated words,
+    // empties dropped, duplicates collapsed to their first occurrence,
+    // rejoined with single spaces.
+    internal fun sanitizeWordlist(raw: String): String {
+      val seen = mutableSetOf<String>()
+      val words = mutableListOf<String>()
+      var current: StringBuilder? = null
+      fun flush() {
+        val word = current?.toString()
+        current = null
+        if (!word.isNullOrEmpty() && seen.add(word)) {
+          words.add(word)
+        }
+      }
+      // Manual split: Regex.split(CharSequence, Int) is missing from
+      // Discord's bundled kotlin-stdlib (NoSuchMethodError at runtime).
+      for (c in raw) {
+        if (c.isWhitespace()) {
+          flush()
+        } else {
+          val sb = current ?: StringBuilder().also { current = it }
+          sb.append(c)
+        }
+      }
+      flush()
+      return words.joinToString(" ")
+    }
+
+    // Wordlist as a lookup set, normalized for case-insensitive matching
+    // when requested.
+    internal fun parseWordlist(raw: String, ignoreCase: Boolean): Set<String> {
+      val sanitized = sanitizeWordlist(raw)
+      if (sanitized.isEmpty()) return emptySet()
+      val words = sanitized.split(" ")
+      return if (ignoreCase) {
+        words.mapTo(mutableSetOf()) { it.lowercase() }
+      } else {
+        words.toSet()
+      }
+    }
+
     // Spans that must not be spoofed, in priority order:
     // code blocks and inline code, URLs (scheme, www and bare domains),
     // Discord angle-bracket tokens (<@123>, <@!123>, <@&123>, <#123>,
@@ -252,17 +314,27 @@ class SpoofMessages : Plugin() {
       content: String,
       invisibleSpaceCount: Int,
       ignoredCharacters: Set<Char>,
+      wordlist: Set<String>?,
+      blacklist: Boolean,
+      ignoreCase: Boolean,
+      spacesOnly: Boolean,
     ): String {
       if (content.isEmpty()) return content
 
       val result = StringBuilder(content.length)
       var last = 0
       for (match in preservedSpans.findAll(content, 0)) {
-        appendSpoofed(result, content, last, match.range.first, invisibleSpaceCount, ignoredCharacters)
+        appendSpoofed(
+          result, content, last, match.range.first, invisibleSpaceCount,
+          ignoredCharacters, wordlist, blacklist, ignoreCase, spacesOnly,
+        )
         result.append(content, match.range.first, match.range.last + 1)
         last = match.range.last + 1
       }
-      appendSpoofed(result, content, last, content.length, invisibleSpaceCount, ignoredCharacters)
+      appendSpoofed(
+        result, content, last, content.length, invisibleSpaceCount,
+        ignoredCharacters, wordlist, blacklist, ignoreCase, spacesOnly,
+      )
       return result.toString()
     }
 
@@ -273,11 +345,39 @@ class SpoofMessages : Plugin() {
       to: Int,
       invisibleSpaceCount: Int,
       ignoredCharacters: Set<Char>,
+      wordlist: Set<String>?,
+      blacklist: Boolean,
+      ignoreCase: Boolean,
+      spacesOnly: Boolean,
     ) {
       var prevCodePoint = -1
       // Consecutive regional indicators ending at prevCodePoint (for flag pairs).
       var regionalIndicatorRun = 0
+      // Wordlist decisions per whitespace-delimited word in [from, to):
+      // whitelist spoofs only listed words; blacklist spoofs all but listed.
+      val words = mutableListOf<Triple<Int, Int, Boolean>>()
+      val wordFlags = if (wordlist != null) IntArray(to - from) else null
+      if (wordlist != null) {
+        var wordStart = -1
+        var j = from
+        while (j <= to) {
+          val atEnd = j == to
+          if (!atEnd && !text[j].isWhitespace()) {
+            if (wordStart == -1) wordStart = j
+          } else if (wordStart != -1) {
+            val rawWord = text.substring(wordStart, j)
+            val normalized = if (ignoreCase) rawWord.lowercase() else rawWord
+            val inList = normalized in wordlist
+            val pass = if (blacklist) !inList else inList
+            words.add(Triple(wordStart, j, pass))
+            for (k in wordStart until j) wordFlags!![k - from] = if (pass) 1 else -1
+            wordStart = -1
+          }
+          j++
+        }
+      }
       var i = from
+      var prevIdx = from
       while (i < to) {
         // Decode one code point manually (Character.codePointAt's
         // CharSequence overload is not available in the Android stub).
@@ -291,17 +391,30 @@ class SpoofMessages : Plugin() {
           prevCodePoint != -1 && invisibleSpaceCount > 0 &&
           shouldInsertBetween(prevCodePoint, codePoint, regionalIndicatorRun)
         ) {
-          repeat(invisibleSpaceCount) { builder.append(ZWSP) }
+          // Spaces-only mode: only insert inside passing words on both
+          // sides of the gap; otherwise every gap in spoofable text gets
+          // spaces regardless of wordlist membership.
+          val allowSpace = if (spacesOnly) {
+            wordFlags!![prevIdx - from] == 1 && wordFlags!![i - from] == 1
+          } else true
+          if (allowSpace) repeat(invisibleSpaceCount) { builder.append(ZWSP) }
         }
         if (codePoint < 128) {
           val c = codePoint.toChar()
-          // Ignored characters are sent exactly as typed.
-          builder.append(if (c in ignoredCharacters) c else homoglyphs[c] ?: c)
+          // Ignored characters are sent exactly as typed; wordlist rules
+          // decide whether this word is spoofed at all.
+          val spoofWord = if (wordlist != null) {
+            wordFlags!![i - from] != -1
+          } else true
+          builder.append(
+            if (c in ignoredCharacters || !spoofWord) c else homoglyphs[c] ?: c,
+          )
         } else {
           builder.appendCodePoint(codePoint)
         }
         regionalIndicatorRun = if (isRegionalIndicator(codePoint)) regionalIndicatorRun + 1 else 0
         prevCodePoint = codePoint
+        prevIdx = i
         i += Character.charCount(codePoint)
       }
     }
